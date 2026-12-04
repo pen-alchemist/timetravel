@@ -1,0 +1,17 @@
+services:
+  timetravel:
+    build: .
+    container_name: timetravel-inspector
+    restart: unless-stopped
+    # Host networking + NET_RAW/NET_ADMIN allow inspecting real server NICs.
+    network_mode: host
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    env_file:
+      - .env
+    volumes:
+      - timetravel_data:/data
+
+volumes:
+  timetravel_data:

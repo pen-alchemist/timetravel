@@ -1,0 +1,209 @@
+"""Shared pytest fixtures and Allure reporting hooks for the timetravel testing pyramid."""
+import os
+import socket
+import struct
+
+import allure
+import pytest
+import requests
+from selenium import webdriver
+from selenium.common.exceptions import WebDriverException
+
+from api.capture import CaptureEngine, capture_engine
+from api.models import ParanoiaSettings
+
+
+# ---------------------------------------------------------------------------
+# Packet frame builder helpers & fixtures
+# ---------------------------------------------------------------------------
+
+def build_eth(ethertype: int = 0x0800) -> bytes:
+    return b'\x00\x11\x22\x33\x44\x55\x66\x77\x88\x99\xaa\xbb' + struct.pack('!H', ethertype)
+
+
+def build_ipv4(src: str, dst: str, proto: int, payload: bytes) -> bytes:
+    total = 20 + len(payload)
+    hdr = struct.pack(
+        '!BBHHHBBH4s4s',
+        0x45, 0, total, 1, 0, 64, proto, 0,
+        socket.inet_aton(src),
+        socket.inet_aton(dst),
+    )
+    return hdr + payload
+
+
+def build_tcp(sport: int, dport: int, flags: int, payload: bytes) -> bytes:
+    hdr = struct.pack('!HHIIHHHH', sport, dport, 1000, 2000, (5 << 12) | flags, 65535, 0, 0)
+    return hdr + payload
+
+
+def build_udp(sport: int, dport: int, payload: bytes) -> bytes:
+    hdr = struct.pack('!HHHH', sport, dport, 8 + len(payload), 0)
+    return hdr + payload
+
+
+@pytest.fixture
+def sample_http_frame() -> bytes:
+    payload = b'GET /status HTTP/1.1\r\nHost: srv.local\r\nAuthorization: Bearer secretval\r\n\r\n'
+    return build_eth(0x0800) + build_ipv4('192.168.1.10', '10.0.0.20', 6, build_tcp(50001, 80, 0x18, payload))
+
+
+@pytest.fixture
+def sample_dns_frame() -> bytes:
+    dns_payload = b'\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x03api\x07example\x03com\x00\x00\x01\x00\x01'
+    return build_eth(0x0800) + build_ipv4('10.0.0.5', '8.8.8.8', 17, build_udp(53000, 53, dns_payload))
+
+
+@pytest.fixture
+def sample_tls_frame() -> bytes:
+    sni_blob = b'\x00\x00\x00\x0e\x00\x0c\x00\x00\x09srv.local'
+    tls_payload = b'\x16\x03\x03\x00\x20\x01\x00\x00\x1c' + sni_blob
+    return build_eth(0x0800) + build_ipv4('10.0.0.5', '10.0.0.9', 6, build_tcp(44444, 443, 0x18, tls_payload))
+
+
+@pytest.fixture
+def sample_icmp_frame() -> bytes:
+    return build_eth(0x0800) + build_ipv4('10.0.0.1', '10.0.0.2', 1, b'\x08\x00\x00\x00\x00\x01\x00\x01')
+
+
+@pytest.fixture
+def sample_arp_frame() -> bytes:
+    arp_payload = (
+        struct.pack('!HHBBH', 1, 0x0800, 6, 4, 1)
+        + b'\x11' * 6
+        + socket.inet_aton('10.0.0.1')
+        + b'\x00' * 6
+        + socket.inet_aton('10.0.0.2')
+    )
+    return build_eth(0x0806) + arp_payload
+
+
+@pytest.fixture
+def sample_ipv6_frame() -> bytes:
+    ipv6_hdr = (
+        struct.pack('!IHBB', 0x60000000, 20, 6, 64)
+        + socket.inet_pton(socket.AF_INET6, '::1')
+        + socket.inet_pton(socket.AF_INET6, '::1')
+    )
+    return build_eth(0x86DD) + ipv6_hdr + build_tcp(1234, 443, 0x02, b'')
+
+
+# ---------------------------------------------------------------------------
+# Backend / Auth / Capture fixtures
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def paranoia_defaults(db):
+    """Ensure ParanoiaSettings singleton exists with all defaults active."""
+    return ParanoiaSettings.get_solo()
+
+
+@pytest.fixture
+def admin_credentials() -> dict:
+    return {'username': 'netadmin', 'password': 'ParanoiaPassword123!'}
+
+
+@pytest.fixture
+def fresh_capture_engine():
+    """Provide an isolated CaptureEngine and clean up the global engine on exit."""
+    eng = CaptureEngine()
+    yield eng
+    eng.stop()
+    eng.clear()
+    capture_engine.stop()
+    capture_engine.clear()
+
+
+@pytest.fixture
+def api_session(live_server):
+    """Provide a requests.Session bound to live_server with a CSRF header helper."""
+    session = requests.Session()
+    session.base_url = live_server.url
+    session.csrf_headers = lambda: (
+        {'X-CSRFToken': session.cookies.get('tt_csrf', '')}
+        if session.cookies.get('tt_csrf') else {}
+    )
+    yield session
+    capture_engine.stop()
+    capture_engine.clear()
+    session.close()
+
+
+# ---------------------------------------------------------------------------
+# Browser & Mobile fixtures with Allure screenshot attachment on failure
+# ---------------------------------------------------------------------------
+
+@pytest.hookimpl(tryfirst=True, hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    rep = outcome.get_result()
+    setattr(item, f'rep_{rep.when}', rep)
+
+
+def _create_headless_driver():
+    chrome_opts = webdriver.ChromeOptions()
+    chrome_opts.add_argument('--headless=new')
+    chrome_opts.add_argument('--no-sandbox')
+    chrome_opts.add_argument('--disable-dev-shm-usage')
+    chrome_opts.add_argument('--window-size=1440,900')
+
+    edge_opts = webdriver.EdgeOptions()
+    edge_opts.add_argument('--headless=new')
+    edge_opts.add_argument('--no-sandbox')
+    edge_opts.add_argument('--window-size=1440,900')
+
+    for factory in (
+        lambda: webdriver.Chrome(options=chrome_opts),
+        lambda: webdriver.Edge(options=edge_opts),
+    ):
+        try:
+            return factory()
+        except WebDriverException:
+            continue
+    return None
+
+
+@pytest.fixture
+def headless_browser(request):
+    """Headless Chrome/Edge WebDriver fixture; attaches screenshot to Allure on failure."""
+    if os.environ.get('SKIP_SELENIUM') == '1':
+        pytest.skip('SKIP_SELENIUM=1')
+    driver = _create_headless_driver()
+    if not driver:
+        pytest.skip('No headless Chrome or Edge WebDriver available in this environment.')
+    yield driver
+    if hasattr(request.node, 'rep_call') and request.node.rep_call.failed:
+        try:
+            allure.attach(
+                driver.get_screenshot_as_png(),
+                name='failure-screenshot',
+                attachment_type=allure.attachment_type.PNG,
+            )
+        except Exception:
+            pass
+    capture_engine.stop()
+    capture_engine.clear()
+    driver.quit()
+
+
+@pytest.fixture
+def mobile_browser():
+    """Appium Mobile Web driver fixture; skips cleanly when no Appium server is running."""
+    from appium import webdriver as appium_webdriver
+    from appium.options.android import UiAutomator2Options
+
+    appium_url = os.environ.get('APPIUM_SERVER_URL', 'http://127.0.0.1:4723')
+    try:
+        r = requests.get(f'{appium_url}/status', timeout=2)
+        if r.status_code != 200:
+            pytest.skip(f'Appium server unhealthy at {appium_url}')
+    except Exception:
+        pytest.skip(f'Appium server not running at {appium_url}; skipping mobile web tests.')
+
+    options = UiAutomator2Options()
+    options.platform_name = os.environ.get('APPIUM_PLATFORM', 'Android')
+    options.browser_name = os.environ.get('APPIUM_BROWSER', 'Chrome')
+    options.device_name = os.environ.get('APPIUM_DEVICE', 'Android Emulator')
+    driver = appium_webdriver.Remote(appium_url, options=options)
+    yield driver
+    driver.quit()

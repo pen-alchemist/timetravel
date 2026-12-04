@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon" type="image/png" href="/vite.png" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="referrer" content="no-referrer" />
+  <!--
+    The app loads no third-party scripts, styles, fonts or images, so a
+    self-only policy costs nothing and blocks injected remote code outright.
+    'unsafe-inline' for styles is required by Tailwind's inline style
+    attributes; scripts get no such exemption.
+
+    `frame-ancestors` is deliberately absent here: browsers ignore it in a
+    <meta> tag and log an error for it. It is served as a real HTTP header
+    instead (see `headers` in vite.config.js and SecurityHeadersMiddleware),
+    which is the only place it takes effect.
+  -->
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'" />
+  <title>timetravel — Security Operations</title>
+</head>
+
+<body>
+  <div id="root"></div>
+  <script type="module" src="/src/main.jsx"></script>
+</body>
+
+</html>

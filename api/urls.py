@@ -1,0 +1,61 @@
+"""URL routes for the timetravel API."""
+from django.urls import path
+
+from .views import (
+    AnalyticsView,
+    AuditLogView,
+    AuthLoginView,
+    AuthLogoutView,
+    AuthSetupView,
+    AuthStatusView,
+    CaptureClearView,
+    CaptureExportPcapView,
+    CaptureFilterValidateView,
+    CapturePacketDetailView,
+    CapturePacketsView,
+    CapturePauseView,
+    CaptureStartView,
+    CaptureStatusView,
+    CaptureStopView,
+    CaptureStreamView,
+    ChangePasswordView,
+    DashboardView,
+    HealthView,
+    InterfacesView,
+    ParanoiaSettingsView,
+    SocketsView,
+    TotpDisableView,
+    TotpEnableView,
+    TotpSetupView,
+)
+
+urlpatterns = [
+    path('health/', HealthView.as_view(), name='health'),
+    path('auth/status/', AuthStatusView.as_view(), name='auth-status'),
+    path('auth/setup/', AuthSetupView.as_view(), name='auth-setup'),
+    path('auth/login/', AuthLoginView.as_view(), name='auth-login'),
+    path('auth/logout/', AuthLogoutView.as_view(), name='auth-logout'),
+
+    path('dashboard/', DashboardView.as_view(), name='dashboard'),
+    path('interfaces/', InterfacesView.as_view(), name='interfaces'),
+    path('sockets/', SocketsView.as_view(), name='sockets'),
+
+    path('capture/status/', CaptureStatusView.as_view(), name='capture-status'),
+    path('capture/start/', CaptureStartView.as_view(), name='capture-start'),
+    path('capture/stop/', CaptureStopView.as_view(), name='capture-stop'),
+    path('capture/pause/', CapturePauseView.as_view(), name='capture-pause'),
+    path('capture/clear/', CaptureClearView.as_view(), name='capture-clear'),
+    path('capture/packets/', CapturePacketsView.as_view(), name='capture-packets'),
+    path('capture/packets/<int:number>/', CapturePacketDetailView.as_view(), name='capture-packet-detail'),
+    path('capture/filter/validate/', CaptureFilterValidateView.as_view(), name='capture-filter-validate'),
+    path('capture/stream/', CaptureStreamView.as_view(), name='capture-stream'),
+    path('capture/export/', CaptureExportPcapView.as_view(), name='capture-export'),
+
+    path('analytics/', AnalyticsView.as_view(), name='analytics'),
+    path('settings/', ParanoiaSettingsView.as_view(), name='settings'),
+    path('settings/password/', ChangePasswordView.as_view(), name='settings-password'),
+    path('settings/totp/setup/', TotpSetupView.as_view(), name='totp-setup'),
+    path('settings/totp/enable/', TotpEnableView.as_view(), name='totp-enable'),
+    path('settings/totp/disable/', TotpDisableView.as_view(), name='totp-disable'),
+    path('audit/', AuditLogView.as_view(), name='audit'),
+]
