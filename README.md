@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/Python-3.13+-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python">
   <img src="https://img.shields.io/badge/Django-6.0-092E20?style=flat-square&logo=django&logoColor=white" alt="Django">
   <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React">
-  <img src="https://img.shields.io/badge/Coverage-89%25-10B981?style=flat-square" alt="Coverage">
+  <img src="https://img.shields.io/badge/Coverage-97%25-10B981?style=flat-square" alt="Coverage">
   <img src="https://img.shields.io/badge/Paranoia_Mode-12%2F12_ON-059669?style=flat-square" alt="Paranoia Mode">
   <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="License">
 </p>
@@ -93,23 +93,46 @@ Open `http(s)://<your-domain-or-ip>:8000` in your browser and sign in with the g
 
 ## Testing Pyramid & Coverage
 
-The test suite uses **pytest** with function-based tests, shared fixtures ([tests/conftest.py](tests/conftest.py)), and **Allure** reporting, achieving **88% backend statement coverage** (`--cov-fail-under=80` in `pytest.ini`):
+The test suite uses **pytest** with function-based tests, shared fixtures ([tests/conftest.py](tests/conftest.py)), and **Allure** reporting. Backend statement coverage is enforced at **80%** in `pytest.ini`.
 
 | Layer | Marker | Location | Tooling |
 | --- | --- | --- | --- |
-| **Unit Tests** | `unit` | `tests/unit/` | `pytest`, `unittest.mock`, Allure steps |
-| **API Tests** | `api` | `tests/api/` | `requests.Session` + `live_server` fixture |
-| **UI Tests** | `ui` | `tests/ui/` | `selenium` headless Chrome/Edge + failure screenshots |
-| **Mobile Web Tests** | `mobile` | `tests/mobile/` | `Appium-Python-Client` (Android Chrome / iOS Safari) |
-| **End-to-End Tests** | `e2e` | `tests/e2e/` | Full auth + TOTP 2FA + capture + filter + export + audit journey |
+| **Unit Tests** | `unit` | `tests/unit/` | `pytest`, `unittest.mock`, protocol/parser/capture/security edge cases |
+| **API Tests** | `api` | `tests/api/` | DRF `APIClient` contracts plus `requests.Session` + `live_server` real HTTP |
+| **UI Tests** | `ui` | `tests/ui/` | Selenium headless Chrome/Edge, full navigation and packet inspector workflows |
+| **Mobile Web Tests** | `mobile` | `tests/mobile/` | Appium Android Chrome / iOS Safari and responsive layout checks |
+| **End-to-End Tests** | `e2e` | `tests/e2e/` | Auth + TOTP + capture + export + audit, lockout recovery, session hijacking |
+| **Static Security** | `security_static` | `tests/security/` | AST policy checks, Django deployment checks, Bandit, optional pip-audit |
+| **Dynamic Security** | `security_dynamic` | `tests/security/` | CSRF, CORS, cookies, headers, injection, proxy/Host checks, throttling |
 
-Run the full suite with coverage and Allure results:
+Install the complete local test toolchain and run the full suite with coverage and Allure results:
 
 ```bash
 pip install -r requirements-dev.txt
 pytest
 # Optional: view interactive Allure report (requires Allure CLI)
 allure serve allure-results
+```
+
+Run individual pyramid layers while developing:
+
+```bash
+pytest -m unit --no-cov
+pytest -m api --no-cov
+pytest -m security_dynamic --no-cov
+pytest -m security_static --no-cov
+pytest -m ui --no-cov
+pytest -m e2e --no-cov
+pytest -m mobile --no-cov
+```
+
+UI tests skip cleanly when Chrome/Edge is unavailable; set `SKIP_SELENIUM=1` to skip them explicitly. Mobile tests require a local Appium server and device/emulator. Bandit runs locally without network access. The dependency vulnerability audit is opt-in because it contacts the vulnerability database:
+
+```bash
+# bash
+RUN_DEPENDENCY_AUDIT=1 pytest -m security_tools --no-cov
+# PowerShell
+$env:RUN_DEPENDENCY_AUDIT='1'; pytest -m security_tools --no-cov
 ```
 
 Frontend lint & production build:
@@ -133,6 +156,7 @@ tests/
   ui/                    Headless browser UI tests using Selenium
   mobile/                Mobile web tests using Appium
   e2e/                   Full end-to-end security & capture workflow tests
+  security/              Static and dynamic local security regression tests
 install.sh / install.ps1 Docker and Host server installers
 Dockerfile               Multi-stage production build (Node + Python + tcpdump/tshark)
 docker-compose.yml       Host-networked container with NET_RAW & NET_ADMIN capabilities

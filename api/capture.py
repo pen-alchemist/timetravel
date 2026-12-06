@@ -159,6 +159,19 @@ class CaptureEngine:
             detail=f'bpf={effective_bpf or "<none>"}',
         )
 
+    @staticmethod
+    def _terminate_proc(proc):
+        if not proc:
+            return
+        try:
+            proc.terminate()
+            proc.wait(timeout=2)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
     def stop(self, *, actor: str = 'admin', client_ip: str = ''):
         was_running = False
         with self._lock:
@@ -167,16 +180,11 @@ class CaptureEngine:
             self._paused = False
             self._stop_event.set()
             proc = self._proc
+            thread = self._thread
             self._proc = None
-        if proc:
-            try:
-                proc.terminate()
-                proc.wait(timeout=2)
-            except Exception:
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
+        self._terminate_proc(proc)
+        if thread and thread is not threading.current_thread() and thread.is_alive():
+            thread.join(timeout=2)
         if was_running:
             log_audit('info', 'capture', 'Stopped packet capture', actor=actor, client_ip=client_ip)
 
@@ -245,6 +253,7 @@ class CaptureEngine:
             self._backend = 'tcpdump'
             self._degraded = False
 
+        succeeded = False
         try:
             ghdr = proc.stdout.read(24)
             if len(ghdr) < 24:
@@ -265,11 +274,18 @@ class CaptureEngine:
                 if len(data) < incl_len:
                     break
                 self._append_packet(data, sec + usec / 1_000_000.0, redact=cfg.redact_payloads, has_eth=has_eth)
+            succeeded = True
             return True
         except Exception:
             return False
         finally:
-            self.stop(actor='system')
+            if succeeded:
+                self.stop(actor='system')
+            else:
+                with self._lock:
+                    if self._proc is proc:
+                        self._proc = None
+                self._terminate_proc(proc)
 
     def _run_af_packet(self, iface: str, cfg: ParanoiaSettings, deadline: float) -> bool:
         try:

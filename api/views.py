@@ -8,6 +8,7 @@ from datetime import timedelta
 
 import psutil
 from django.contrib.auth.hashers import check_password, make_password
+from django.core.exceptions import RequestDataTooBig
 from django.http import HttpResponse
 from django.utils import timezone
 from django.utils.decorators import method_decorator
@@ -29,6 +30,8 @@ _START_TIME = time.time()
 
 
 def api_exception_handler(exc, context):
+    if isinstance(exc, RequestDataTooBig):
+        return Response({'status': 'error', 'error': 'Request body too large.'}, status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
     response = drf_exception_handler(exc, context)
     if response is not None:
         detail = response.data.get('detail') if isinstance(response.data, dict) else response.data
@@ -429,7 +432,10 @@ class ParanoiaSettingsView(APIView):
         changes = []
         for field in self.BOOL_FIELDS:
             if field in request.data:
-                new_val = bool(request.data[field])
+                raw_value = request.data[field]
+                if not isinstance(raw_value, bool):
+                    return Response({'status': 'error', 'error': f'{field} must be a JSON boolean.'}, status=400)
+                new_val = raw_value
                 if getattr(cfg, field) != new_val:
                     setattr(cfg, field, new_val)
                     changes.append(f'{field}={new_val}')
@@ -455,6 +461,8 @@ class ParanoiaSettingsView(APIView):
         }
         for field, (lo, hi) in int_bounds.items():
             if field in request.data:
+                if isinstance(request.data[field], bool):
+                    return Response({'status': 'error', 'error': f'Invalid integer for {field}.'}, status=400)
                 try:
                     val = int(request.data[field])
                 except (TypeError, ValueError):

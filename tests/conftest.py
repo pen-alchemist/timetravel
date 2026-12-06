@@ -115,6 +115,21 @@ def fresh_capture_engine():
 
 
 @pytest.fixture
+def authenticated_api_client(db, admin_credentials):
+    """DRF client with a real first-run session and isolated database."""
+    from rest_framework.test import APIClient
+
+    client = APIClient()
+    client.get('/api/health/')
+    response = client.post('/api/auth/setup/', data=admin_credentials, format='json')
+    assert response.status_code == 200
+    yield client
+    capture_engine.stop()
+    capture_engine.clear()
+    client.cookies.clear()
+
+
+@pytest.fixture
 def api_session(live_server):
     """Provide a requests.Session bound to live_server with a CSRF header helper."""
     session = requests.Session()

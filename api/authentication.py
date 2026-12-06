@@ -64,7 +64,9 @@ class ParanoiaAuthPermission(BasePermission):
                     client_ip=getattr(request, 'paranoia_client_ip', ''),
                 )
                 raise AuthenticationFailed('Session locked due to inactivity. Please sign in again.')
-            sess['last_activity'] = now
+            refresh_interval = min(5.0, timeout_sec / 2.0)
+            if not last or (now - last) >= refresh_interval:
+                sess['last_activity'] = now
 
         # Session IP-prefix & User-Agent binding
         if cfg.session_ip_ua_binding:

@@ -1,5 +1,4 @@
 """Browser UI tests using Selenium WebDriver against the built SPA."""
-import time
 from unittest.mock import patch
 
 import allure
@@ -28,14 +27,14 @@ def test_setup_capture_and_paranoia_settings_ui(live_server, headless_browser, a
 
     with allure.step('Verify dashboard loads with Paranoia 12/12 badge'):
         wait.until(EC.text_to_be_present_in_element((By.TAG_NAME, 'h1'), 'Network'))
-        assert 'Paranoia 12/12' in headless_browser.page_source
+        wait.until(EC.text_to_be_present_in_element((By.TAG_NAME, 'body'), 'Paranoia 12/12'))
 
     with allure.step('Navigate to Packet Capture and run Start/Stop'):
         with patch('api.capture.shutil.which', return_value=None):
             headless_browser.find_element(By.LINK_TEXT, 'Packet Capture').click()
             wait.until(EC.text_to_be_present_in_element((By.TAG_NAME, 'h1'), 'Packet Capture'))
             headless_browser.find_element(By.XPATH, "//button[contains(., 'Start')]").click()
-            time.sleep(1.5)
+            wait.until(EC.presence_of_element_located((By.XPATH, "//button[contains(., 'Stop')]")))
             headless_browser.find_element(By.XPATH, "//button[contains(., 'Stop')]").click()
 
     with allure.step('Navigate to Paranoia Settings and verify 12+ switches'):

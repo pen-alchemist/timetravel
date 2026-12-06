@@ -72,7 +72,7 @@ def get_client_ip(request, trust_proxy: bool = False) -> str:
             first = normalize_ip(xff.split(',')[0])
             if first:
                 return first
-    return remote or '0.0.0.0'
+    return remote or '0.0.0.0'  # nosec B104
 
 
 def ip_prefix(ip_str: str) -> str:

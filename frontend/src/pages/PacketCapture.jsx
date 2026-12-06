@@ -129,6 +129,9 @@ const PacketCapture = () => {
         }
     }, [appliedFilter]);
 
+    const isRunning = Boolean(status?.running);
+    const isPaused = Boolean(status?.paused);
+
     useEffect(() => {
         let cancelled = false;
         (async () => {
@@ -145,7 +148,7 @@ const PacketCapture = () => {
                 if (!cancelled) setError(toMessage(err));
             }
         })();
-        const intervalMs = status?.running && !status?.paused ? 1500 : 5000;
+        const intervalMs = isRunning && !isPaused ? 1500 : 5000;
         const timer = setInterval(() => {
             if (!document.hidden) fetchStatusAndPackets();
         }, intervalMs);
@@ -153,7 +156,7 @@ const PacketCapture = () => {
             cancelled = true;
             clearInterval(timer);
         };
-    }, [appliedFilter, fetchStatusAndPackets, status?.running, status?.paused]);
+    }, [appliedFilter, fetchStatusAndPackets, isRunning, isPaused]);
 
     const handleDisplayInputChange = async (val) => {
         setDisplayInput(val);

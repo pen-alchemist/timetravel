@@ -7,6 +7,7 @@ console for server administration.
 
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 from .security import load_or_create_token
@@ -94,6 +95,13 @@ DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
         'NAME': DATA_DIR / 'db.sqlite3',
+        'OPTIONS': {
+            'timeout': 20,
+            'init_command': 'PRAGMA journal_mode=WAL;',
+        },
+        'TEST': {
+            'NAME': Path(tempfile.gettempdir()) / f'timetravel_test_{os.getpid()}.sqlite3',
+        },
     }
 }
 
@@ -189,9 +197,10 @@ if DEBUG:
         'rest_framework.renderers.BrowsableAPIRenderer'
     )
 
-TESTING = 'test' in sys.argv
+TESTING = 'test' in sys.argv or 'pytest' in sys.modules
 if TESTING:
     REST_FRAMEWORK['DEFAULT_THROTTLE_CLASSES'] = []
+    PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']
 
 CACHES = {
     'default': {

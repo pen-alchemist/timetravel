@@ -203,7 +203,7 @@ class _DisplayParser:
 
         first = self.consume()[1]
         nxt = self.peek()
-        if nxt and (nxt[0] == 'OP' or nxt[1].lower() == 'contains'):
+        if nxt and ((nxt[0] == 'OP' and nxt[1] in ('==', '!=', '>=', '<=', '>', '<')) or nxt[1].lower() == 'contains'):
             op = self.consume()[1].lower()
             rhs_tok = self.peek()
             if not rhs_tok or rhs_tok[0] in ('LPAREN', 'RPAREN'):
