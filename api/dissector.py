@@ -5,28 +5,31 @@ import re
 import struct
 
 _REDACT_PATTERNS = [
-    re.compile(rb'(?i)(authorization:\s*(?:bearer|basic|token)\s+)([^\r\n]+)'),
-    re.compile(rb'(?i)((?:cookie|set-cookie|x-api-key|x-auth-token|x-csrftoken):\s*)([^\r\n]+)'),
-    re.compile(rb'(?i)((?:password|passwd|pwd|secret|token|api_key|apikey|access_token)=)([^&\s\r\n]+)'),
-    re.compile(rb'(?i)("(?:password|passwd|secret|token|api_key)"\s*:\s*")([^"]+)(")'),
+    re.compile(rb'(?i)((?:authorization|cookie|set-cookie|x-api-key|x-auth-token|x-csrftoken)[ \t]*:[ \t]*)([^\r\n]+)'),
+    re.compile(rb'(?i)(\bbearer[ \t]+)([^\s,;]+)'),
+    re.compile(rb'(?i)((?:password|passwd|pwd|secret|token|api_key|apikey|access_token)=)([^&\s]+)'),
+    re.compile(rb'(?i)("(?:password|passwd|secret|token|api_key)"\s*:\s*")((?:\\.|[^"\\])+)'),
 ]
 
 
-def redact_sensitive_bytes(data: bytes) -> tuple[bytes, bool]:
-    """Mask cleartext credentials, cookies, and auth tokens in payload bytes."""
-    if not data:
-        return data, False
-    redacted = False
-    out = data
-    for pat in _REDACT_PATTERNS:
-        def _repl(m):
-            nonlocal redacted
-            redacted = True
-            if len(m.groups()) == 3:
-                return m.group(1) + b'[REDACTED]' + m.group(3)
-            return m.group(1) + b'[REDACTED]'
-        out = pat.sub(_repl, out)
-    return out, redacted
+def redact_sensitive_bytes(data: bytes, *, fixed_width=False) -> tuple[bytes, bool]:
+    """Mask sensitive values. Keep wire offsets intact in binary representations."""
+    def mask(match):
+        value = b'[REDACTED]'
+        if fixed_width:
+            size = len(match[2])
+            value = value.ljust(size, b'*') if size >= len(value) else b'*' * size
+        return match[1] + value
+
+    changed = False
+    for pattern in _REDACT_PATTERNS:
+        data, count = pattern.subn(mask, data)
+        changed |= bool(count)
+    return data, changed
+
+
+def printable_payload(data):
+    return ''.join(chr(b) if 32 <= b < 127 or b in (10, 13, 9) else '.' for b in data)
 
 
 def _mac_str(raw: bytes) -> str:
@@ -101,11 +104,14 @@ def _parse_tls(payload: bytes) -> dict | None:
         hs_type_str = hs_map.get(hs_type, f'Handshake ({hs_type})')
         # Best-effort SNI extraction from ClientHello
         if hs_type == 1:
-            m = re.search(rb'\x00\x00([\x00-\xff]{2})\x00([\x00-\xff]{2})\x00([\x00-\xff]{2})([a-zA-Z0-9.-]{3,128})', payload[5:])
-            if m:
-                candidate = m.group(4).decode('ascii', errors='ignore')
-                if '.' in candidate:
-                    sni = candidate
+            for match in re.finditer(rb'\x00\x00(.{2})(.{2})\x00(.{2})', payload[9:], re.DOTALL):
+                ext, names, size = struct.unpack('!HHxH', match[0][2:])
+                start = 9 + match.end()
+                candidate = payload[start:start + size]
+                if (ext == names + 2 and size + 3 <= names and len(candidate) == size
+                        and re.fullmatch(rb'[a-zA-Z0-9.-]{3,253}', candidate) and b'.' in candidate):
+                    sni = candidate.decode('ascii')
+                    break
 
     summary = hs_type_str or ct_str
     if sni:
@@ -150,6 +156,7 @@ def dissect_raw_packet(
     time_rel: float = 0.0,
     redact: bool = True,
     has_ethernet: bool = True,
+    linktype: int | None = None,
 ) -> dict:
     """Dissect raw Ethernet/IP packet bytes into Wireshark-like layers."""
     layers = [
@@ -165,8 +172,18 @@ def dissect_raw_packet(
     ]
 
     offset = 0
-    ethertype = 0x0800
-    if has_ethernet and len(raw_bytes) >= 14:
+    ethertype = 0
+    if linktype is None:
+        linktype = 1 if has_ethernet else 101
+    if linktype in (101, 228, 229) and raw_bytes:
+        ethertype = {4: 0x0800, 6: 0x86DD}.get(raw_bytes[0] >> 4, 0)
+    if linktype in (113, 276):
+        offset = 16 if linktype == 113 else 20
+        if len(raw_bytes) >= offset:
+            ethertype = struct.unpack_from('!H', raw_bytes, 14 if linktype == 113 else 0)[0]
+            layers.append({'name': 'Linux cooked capture', 'summary': f'Type: 0x{ethertype:04x}',
+                           'fields': {'sll.protocol': ethertype}})
+    if linktype == 1 and len(raw_bytes) >= 14:
         dst_mac = _mac_str(raw_bytes[0:6])
         src_mac = _mac_str(raw_bytes[6:12])
         ethertype = struct.unpack('!H', raw_bytes[12:14])[0]
@@ -178,6 +195,11 @@ def dissect_raw_packet(
             'fields': {'eth.src': src_mac, 'eth.dst': dst_mac, 'eth.type': f'0x{ethertype:04x}'},
         })
 
+    while ethertype in (0x8100, 0x88A8) and len(raw_bytes) >= offset + 4:
+        tag, ethertype = struct.unpack_from('!HH', raw_bytes, offset)
+        offset += 4
+        layers.append({'name': '802.1Q', 'summary': f'VLAN {tag & 4095}', 'fields': {'vlan.id': tag & 4095}})
+
     src_ip = ''
     dst_ip = ''
     src_port = None
@@ -187,6 +209,7 @@ def dissect_raw_packet(
     ip_proto = None
     app_offset = offset
     flags_list = []
+    end = len(raw_bytes)
 
     if ethertype == 0x0806 and len(raw_bytes) >= offset + 28:
         protocol = 'ARP'
@@ -207,7 +230,7 @@ def dissect_raw_packet(
     elif ethertype == 0x0800 and len(raw_bytes) >= offset + 20:
         ver_ihl = raw_bytes[offset]
         ihl = (ver_ihl & 0x0F) * 4
-        if ihl >= 20 and len(raw_bytes) >= offset + ihl:
+        if ver_ihl >> 4 == 4 and ihl >= 20 and len(raw_bytes) >= offset + ihl:
             total_len, ip_id, flags_frag, ttl, ip_proto = struct.unpack('!HHHBB', raw_bytes[offset + 2:offset + 10])
             src_ip = str(ipaddress.IPv4Address(raw_bytes[offset + 12:offset + 16]))
             dst_ip = str(ipaddress.IPv4Address(raw_bytes[offset + 16:offset + 20]))
@@ -227,6 +250,9 @@ def dissect_raw_packet(
                 },
             })
             app_offset = offset + ihl
+            end = min(end, offset + total_len)
+            if flags_frag & 0x1FFF:
+                ip_proto = None
 
     elif ethertype == 0x86DD and len(raw_bytes) >= offset + 40:
         vtf, payload_len, ip_proto, hop_limit = struct.unpack('!IHBB', raw_bytes[offset:offset + 8])
@@ -239,9 +265,29 @@ def dissect_raw_packet(
             'fields': {'ipv6.src': src_ip, 'ipv6.dst': dst_ip, 'ipv6.plen': payload_len, 'ipv6.hlim': hop_limit, 'ipv6.nxt': ip_proto},
         })
         app_offset = offset + 40
+        end = min(end, app_offset + payload_len)
+        # Walk IPv6 options before interpreting ports. Fragments after the
+        # first one lack a transport header, just as in IPv4.
+        while ip_proto in (0, 43, 44, 51, 60):
+            if app_offset + 8 > end:
+                ip_proto = None
+                break
+            kind = ip_proto
+            ip_proto, units = raw_bytes[app_offset:app_offset + 2]
+            if kind == 44:
+                fragment = struct.unpack_from('!H', raw_bytes, app_offset + 2)[0]
+                app_offset += 8
+                if fragment & 0xFFF8:
+                    protocol = {6: 'TCP', 17: 'UDP'}.get(ip_proto, 'IPv6 fragment')
+                    ip_proto = None
+                    break
+            else:
+                app_offset += (units + 2) * 4 if kind == 51 else (units + 1) * 8
+        protocol = {58: 'ICMPv6', 6: 'TCP', 17: 'UDP'}.get(ip_proto, protocol)
 
+    payload_start = end
     payload_bytes = b''
-    if ip_proto == 6 and len(raw_bytes) >= app_offset + 20:
+    if ip_proto == 6 and end >= app_offset + 20:
         src_port, dst_port, seq, ack, off_flags, window = struct.unpack('!HHIIHH', raw_bytes[app_offset:app_offset + 16])
         tcp_hdr_len = ((off_flags >> 12) & 0x0F) * 4
         flags_byte = off_flags & 0x3F
@@ -249,7 +295,7 @@ def dissect_raw_packet(
         flags_list = [name for name, mask in flag_names if flags_byte & mask]
         flags_str = ', '.join(flags_list) or 'NONE'
         payload_start = app_offset + max(20, tcp_hdr_len)
-        payload_bytes = raw_bytes[payload_start:]
+        payload_bytes = raw_bytes[payload_start:end]
         info = f'{src_port} -> {dst_port} [{flags_str}] Seq={seq} Ack={ack} Win={window} Len={len(payload_bytes)}'
         layers.append({
             'name': 'Transmission Control Protocol',
@@ -266,9 +312,11 @@ def dissect_raw_packet(
             },
         })
 
-    elif ip_proto == 17 and len(raw_bytes) >= app_offset + 8:
+    elif ip_proto == 17 and end >= app_offset + 8:
         src_port, dst_port, udp_len, _ = struct.unpack('!HHHH', raw_bytes[app_offset:app_offset + 8])
-        payload_bytes = raw_bytes[app_offset + 8:]
+        payload_start = app_offset + 8
+        end = min(end, app_offset + udp_len)
+        payload_bytes = raw_bytes[payload_start:end]
         info = f'{src_port} -> {dst_port} Len={len(payload_bytes)}'
         layers.append({
             'name': 'User Datagram Protocol',
@@ -276,7 +324,7 @@ def dissect_raw_packet(
             'fields': {'udp.srcport': src_port, 'udp.dstport': dst_port, 'udp.length': udp_len},
         })
 
-    elif ip_proto in (1, 58) and len(raw_bytes) >= app_offset + 4:
+    elif ip_proto in (1, 58) and end >= app_offset + 4:
         icmp_type, icmp_code = raw_bytes[app_offset], raw_bytes[app_offset + 1]
         icmp_names = {0: 'Echo (ping) reply', 8: 'Echo (ping) request', 3: 'Destination unreachable', 11: 'Time exceeded'}
         tname = icmp_names.get(icmp_type, f'Type {icmp_type}')
@@ -288,15 +336,11 @@ def dissect_raw_packet(
         })
 
     # Application layer dissection + Paranoia Redaction
-    was_redacted = False
-    clean_raw = raw_bytes
+    clean_raw, was_redacted = redact_sensitive_bytes(raw_bytes, fixed_width=True) if redact else (raw_bytes, False)
+    payload_length = len(payload_bytes)
     if payload_bytes:
-        if redact:
-            redacted_payload, was_redacted = redact_sensitive_bytes(payload_bytes)
-            if was_redacted:
-                prefix_len = len(raw_bytes) - len(payload_bytes)
-                clean_raw = raw_bytes[:prefix_len] + redacted_payload
-                payload_bytes = redacted_payload
+        if was_redacted:
+            payload_bytes, _ = redact_sensitive_bytes(clean_raw[payload_start:end])
 
         if src_port == 53 or dst_port == 53:
             dns = _parse_dns(payload_bytes)
@@ -328,7 +372,7 @@ def dissect_raw_packet(
 
     preview = ''
     if payload_bytes:
-        preview = ''.join(chr(b) if 32 <= b < 127 or b in (10, 13, 9) else '.' for b in payload_bytes[:512])
+        preview = printable_payload(payload_bytes[:512])
 
     return {
         'no': number,
@@ -344,16 +388,23 @@ def dissect_raw_packet(
         'flags': flags_list,
         'redacted': was_redacted,
         'layers': layers,
+        'linktype': linktype,
         'raw_b64': base64.b64encode(clean_raw).decode('ascii'),
         'stream_id': stream_id,
         'payload_preview': preview,
+        'payload_offset': payload_start,
+        'payload_length': payload_length,
+        'tcp_seq': seq if ip_proto == 6 and src_port is not None else None,
     }
 
 
 def build_pcap_bytes(packets: list[dict]) -> bytes:
     """Serialize captured packets into standard libpcap format."""
     # Global header: magic, major=2, minor=4, thiszone=0, sigfigs=0, snaplen=65535, network=1 (Ethernet)
-    chunks = [struct.pack('<IHHIIII', 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)]
+    linktypes = {pkt.get('linktype', 1) for pkt in packets}
+    if len(linktypes) > 1:
+        raise ValueError('Classic PCAP requires a single link type. Clear before changing adapters.')
+    chunks = [struct.pack('<IHHIIII', 0xA1B2C3D4, 2, 4, 0, 0, 65535, next(iter(linktypes), 1))]
     for pkt in packets:
         raw = base64.b64decode(pkt.get('raw_b64', '') or '')
         ts = float(pkt.get('timestamp', 0.0))

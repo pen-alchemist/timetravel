@@ -66,14 +66,16 @@ def test_short_or_unreadable_token_is_replaced(tmp_path):
     assert len(replacement) >= 32
 
 
-def test_totp_rfc6238_vector_and_window():
+def test_totp_rfc6238_vector_and_window(monkeypatch):
+    monkeypatch.setattr('api.totp.time', MagicMock(time=lambda: 60))
     secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'
     assert _totp_at(secret, 1, digits=8) == '94287082'
-    counter = int(time.time()) // 30
+    counter = 2
     previous = _totp_at(secret, counter - 1)
     spaced = f'{previous[:3]} {previous[3:]}'
     assert verify_totp(secret, spaced, window=1) is True
-    assert verify_totp(secret, previous, window=0) in (False, True)
+    assert verify_totp(secret, previous, window=0) is False
+    assert verify_totp(secret, '１２３４５６') is False
     assert verify_totp(secret, '12345') is False
     assert len(generate_totp_secret(32)) == 52
 

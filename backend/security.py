@@ -129,8 +129,8 @@ class ParanoiaFirewallMiddleware:
             trust_proxy = cfg.trust_proxy_headers or getattr(settings, 'TRUST_PROXY_HEADERS', False)
             allowlist = cfg.ip_allowlist
         except Exception:
-            trust_proxy = getattr(settings, 'TRUST_PROXY_HEADERS', False)
-            allowlist = ''
+            logger.error('Firewall policy unavailable')
+            return JsonResponse({'status': 'error', 'error': 'Security policy unavailable.'}, status=503)
 
         remote = normalize_ip(request.META.get('REMOTE_ADDR', ''))
         # Reject spoofed forwarding headers if the direct peer is NOT loopback

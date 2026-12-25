@@ -5,7 +5,7 @@ import pytest
 from django.conf import settings
 from django.core.cache import cache
 from django.test import Client, override_settings
-from rest_framework.test import APIClient, APIRequestFactory
+from rest_framework.test import APIClient
 from rest_framework.throttling import ScopedRateThrottle
 
 from api.models import AdminAccount
@@ -203,7 +203,7 @@ def test_capture_command_injection_is_rejected(authenticated_api_client, payload
 def test_display_filter_payloads_do_not_execute_or_crash(authenticated_api_client, payload):
     response = authenticated_api_client.post('/api/capture/filter/validate/', data={'filter': payload}, format='json')
     assert response.status_code == 200
-    assert response.json()['valid'] in (True, False)
+    assert response.json()['valid'] is False
     assert 'error' not in response.json() or '<script>' not in response.json()['error']
 
 
@@ -239,22 +239,16 @@ def test_numeric_security_limits_reject_json_booleans(authenticated_api_client):
     assert response.json()['error'] == 'Invalid integer for management_port.'
 
 
-def test_auth_rate_limit_is_enforced_when_enabled():
-    framework = {
-        **settings.REST_FRAMEWORK,
-        'DEFAULT_THROTTLE_CLASSES': ['rest_framework.throttling.ScopedRateThrottle'],
-        'DEFAULT_THROTTLE_RATES': {**settings.REST_FRAMEWORK['DEFAULT_THROTTLE_RATES'], 'auth': '2/minute'},
-    }
-    factory = APIRequestFactory()
+def test_auth_rate_limit_is_enforced_when_enabled(client):
     cache.clear()
     try:
-        with override_settings(REST_FRAMEWORK=framework), \
-                patch.object(ScopedRateThrottle, 'THROTTLE_RATES', framework['DEFAULT_THROTTLE_RATES']), \
-                patch('api.authentication.CsrfSessionAuthentication.authenticate', return_value=(None, None)):
-            view = AuthLoginView.as_view(throttle_classes=[ScopedRateThrottle])
-            responses = [view(factory.post('/api/auth/login/', data={
-                'username': 'admin', 'password': 'wrong-password',
-            }, format='json', REMOTE_ADDR='192.0.2.100')) for _ in range(3)]
+        # Keep the real middleware, session authentication and configured scope.
+        with patch.object(AuthLoginView, 'throttle_classes', [ScopedRateThrottle]), \
+                patch.object(ScopedRateThrottle, 'THROTTLE_RATES', {'auth': '2/minute'}):
+            responses = [client.post('/api/auth/login/', {}, format='json', REMOTE_ADDR='192.0.2.100')
+                         for _ in range(3)]
+            other = client.post('/api/auth/login/', {}, format='json', REMOTE_ADDR='192.0.2.101')
     finally:
         cache.clear()
-    assert [response.status_code for response in responses] == [401, 401, 429]
+    assert [r.status_code for r in responses] == [401, 401, 429]
+    assert other.status_code == 401

@@ -60,7 +60,8 @@ _TOKEN_SPEC = [
     ('RPAREN', r'\)'),
     ('OP', r'==|!=|>=|<=|>|<|&&|\|\|'),
     ('STR', r'"[^"]*"|\'[^\']*\''),
-    ('WORD', r'[^\s()]+'),
+    ('NOT', r'!'),
+    ('WORD', r'''[^\s()=!<>&|;"']+'''),
     ('SKIP', r'\s+'),
 ]
 _TOKEN_RE = re.compile('|'.join(f'(?P<{n}>{p})' for n, p in _TOKEN_SPEC))
@@ -86,6 +87,9 @@ def _tokenize_display(expr: str) -> list[tuple[str, str]]:
 
 def _extract_field(pkt: dict, field: str):
     f = field.lower()
+    prefix = f.split('.', 1)[0]
+    if prefix in ('ip', 'ipv6', 'tcp', 'udp') and not _match_bare_keyword(pkt, prefix):
+        return None
     if f in ('ip.src', 'ipv6.src'):
         return pkt.get('src', '')
     if f in ('ip.dst', 'ipv6.dst'):
@@ -121,7 +125,8 @@ def _compare(lhs, op: str, rhs: str) -> bool:
     if lhs is None:
         return False
     if isinstance(lhs, list):
-        return any(_compare(item, op, rhs) for item in lhs if item is not None)
+        comparisons = [_compare(item, op, rhs) for item in lhs if item is not None]
+        return bool(comparisons) and (all(comparisons) if op == '!=' else any(comparisons))
     if op == 'contains':
         return rhs.lower() in str(lhs).lower()
     if op in ('==', '!='):
@@ -201,18 +206,27 @@ class _DisplayParser:
             self.consume()
             return expr
 
+        if tok[0] != 'WORD' or tok[1].lower() in ('and', 'or', 'contains'):
+            raise ValueError('Expected protocol or field')
         first = self.consume()[1]
         nxt = self.peek()
         if nxt and ((nxt[0] == 'OP' and nxt[1] in ('==', '!=', '>=', '<=', '>', '<')) or nxt[1].lower() == 'contains'):
             op = self.consume()[1].lower()
             rhs_tok = self.peek()
-            if not rhs_tok or rhs_tok[0] in ('LPAREN', 'RPAREN'):
+            if not rhs_tok or rhs_tok[0] not in ('WORD', 'STR'):
                 raise ValueError(f'Expected value after "{op}"')
             rhs = self.consume()[1]
+            if rhs_tok[0] == 'WORD' and rhs.lower() in ('and', 'or', 'not', 'contains'):
+                raise ValueError('Missing comparison value')
+            if op in ('>=', '<=', '>', '<') or first.lower() in ('frame.len', 'frame.number'):
+                if not re.fullmatch(r'-?[0-9]+(?:\.[0-9]+)?', rhs):
+                    raise ValueError('Expected a number')
             return lambda pkt, f=first, o=op, r=rhs: _compare(_extract_field(pkt, f), o, r)
 
         # Bare protocol or flag keyword: tcp, udp, dns, http, tls, icmp, arp, ipv4, ipv6
         kw = first.lower()
+        if kw not in ('tcp', 'udp', 'icmp', 'icmpv6', 'ip', 'ipv4', 'ipv6', 'http', 'tls', 'dns', 'arp', 'raw') and not re.fullmatch(r'(?:ip|ipv6)-[0-9]+', kw):
+            raise ValueError('Unknown protocol')
         return lambda pkt, k=kw: _match_bare_keyword(pkt, k)
 
 

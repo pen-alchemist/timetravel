@@ -1,0 +1,10 @@
+.git
+.env*
+.secrets
+*.sqlite3*
+.venv
+**/__pycache__
+allure-*
+frontend/node_modules
+frontend/dist
+staticfiles

@@ -2,8 +2,10 @@
 import os
 import socket
 import struct
+from types import SimpleNamespace
 
 import allure
+import psutil
 import pytest
 import requests
 from selenium import webdriver
@@ -16,6 +18,41 @@ from api.models import ParanoiaSettings
 # ---------------------------------------------------------------------------
 # Packet frame builder helpers & fixtures
 # ---------------------------------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def synthetic_host(monkeypatch):
+    """Use deterministic OS telemetry and deny raw sockets without touching live_server."""
+    from api import capture
+
+    io = SimpleNamespace(bytes_recv=2048, bytes_sent=1024, packets_recv=5, packets_sent=3, errin=0, dropin=0)
+    monkeypatch.setattr(psutil, 'net_if_addrs', lambda: {'test0': []})
+    monkeypatch.setattr(psutil, 'net_if_stats', lambda: {})
+    monkeypatch.setattr(psutil, 'net_io_counters', lambda pernic=False: {'test0': io} if pernic else io)
+    monkeypatch.setattr(psutil, 'net_connections', lambda kind: [])
+    monkeypatch.setattr(psutil, 'virtual_memory', lambda: SimpleNamespace(used=10, total=100, percent=10))
+    monkeypatch.setattr(psutil, 'cpu_percent', lambda interval: 5)
+    monkeypatch.setattr(psutil, 'cpu_count', lambda logical: 4)
+
+    def unavailable(*args):
+        raise OSError('synthetic host')
+
+    adapter = SimpleNamespace(**vars(capture.socket))
+    adapter.socket = unavailable
+    monkeypatch.setattr(capture, 'socket', adapter)
+    monkeypatch.setattr(capture, 'shutil', SimpleNamespace(which=lambda name: None))
+
+
+def pytest_make_parametrize_id(config, val, argname):
+    if isinstance(val, bytes):
+        return f'{argname}-{len(val)}-bytes'
+
+
+@pytest.fixture(autouse=True)
+def protect_allure_parameters(request):
+    for name, value in getattr(getattr(request.node, 'callspec', None), 'params', {}).items():
+        if isinstance(value, bytes) or (isinstance(value, dict) and 'password' in value):
+            allure.dynamic.parameter(name, '[omitted]')
+
 
 def build_eth(ethertype: int = 0x0800) -> bytes:
     return b'\x00\x11\x22\x33\x44\x55\x66\x77\x88\x99\xaa\xbb' + struct.pack('!H', ethertype)
@@ -145,18 +182,13 @@ def api_session(live_server):
 
 
 # ---------------------------------------------------------------------------
-# Browser & Mobile fixtures with Allure screenshot attachment on failure
-# ---------------------------------------------------------------------------
-
-@pytest.hookimpl(tryfirst=True, hookwrapper=True)
-def pytest_runtest_makereport(item, call):
-    outcome = yield
-    rep = outcome.get_result()
-    setattr(item, f'rep_{rep.when}', rep)
-
-
+# Browser and mobile fixtures. Do not attach packet views or credentials.
 def _create_headless_driver():
     chrome_opts = webdriver.ChromeOptions()
+    if os.environ.get('TIMETRAVEL_CHROME'):
+        chrome_opts.binary_location = os.environ['TIMETRAVEL_CHROME']
+    chrome_opts.add_argument('--disable-background-networking')
+    chrome_opts.add_argument('--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost')
     chrome_opts.add_argument('--headless=new')
     chrome_opts.add_argument('--no-sandbox')
     chrome_opts.add_argument('--disable-dev-shm-usage')
@@ -179,23 +211,14 @@ def _create_headless_driver():
 
 
 @pytest.fixture
-def headless_browser(request):
-    """Headless Chrome/Edge WebDriver fixture; attaches screenshot to Allure on failure."""
+def headless_browser():
+    """Headless Chrome/Edge WebDriver fixture."""
     if os.environ.get('SKIP_SELENIUM') == '1':
         pytest.skip('SKIP_SELENIUM=1')
     driver = _create_headless_driver()
     if not driver:
         pytest.skip('No headless Chrome or Edge WebDriver available in this environment.')
     yield driver
-    if hasattr(request.node, 'rep_call') and request.node.rep_call.failed:
-        try:
-            allure.attach(
-                driver.get_screenshot_as_png(),
-                name='failure-screenshot',
-                attachment_type=allure.attachment_type.PNG,
-            )
-        except Exception:
-            pass
     capture_engine.stop()
     capture_engine.clear()
     driver.quit()
@@ -206,6 +229,7 @@ def mobile_browser():
     """Appium Mobile Web driver fixture; skips cleanly when no Appium server is running."""
     from appium import webdriver as appium_webdriver
     from appium.options.android import UiAutomator2Options
+    from appium.options.ios import XCUITestOptions
 
     appium_url = os.environ.get('APPIUM_SERVER_URL', 'http://127.0.0.1:4723')
     try:
@@ -215,10 +239,12 @@ def mobile_browser():
     except Exception:
         pytest.skip(f'Appium server not running at {appium_url}; skipping mobile web tests.')
 
-    options = UiAutomator2Options()
-    options.platform_name = os.environ.get('APPIUM_PLATFORM', 'Android')
-    options.browser_name = os.environ.get('APPIUM_BROWSER', 'Chrome')
-    options.device_name = os.environ.get('APPIUM_DEVICE', 'Android Emulator')
+    ios = os.environ.get('APPIUM_PLATFORM', 'Android').lower() == 'ios'
+    options = XCUITestOptions() if ios else UiAutomator2Options()
+    options.browser_name = os.environ.get('APPIUM_BROWSER', 'Safari' if ios else 'Chrome')
+    options.device_name = os.environ.get('APPIUM_DEVICE', 'iPhone Simulator' if ios else 'Android Emulator')
     driver = appium_webdriver.Remote(appium_url, options=options)
-    yield driver
-    driver.quit()
+    try:
+        yield driver
+    finally:
+        driver.quit()

@@ -2,7 +2,7 @@
 FROM node:22-alpine AS frontend-build
 WORKDIR /app/frontend
 COPY frontend/package*.json ./
-RUN npm ci
+RUN npm ci --no-audit
 COPY frontend/ ./
 RUN npm run build
 
@@ -30,8 +30,8 @@ COPY backend/ ./backend/
 COPY api/ ./api/
 COPY --from=frontend-build /app/frontend/dist ./frontend/dist
 
-RUN mkdir -p /data/.secrets && python manage.py collectstatic --noinput
+RUN --mount=type=tmpfs,target=/data python manage.py collectstatic --noinput
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "python manage.py makemigrations api --noinput && python manage.py migrate --noinput && exec gunicorn backend.wsgi:application --bind 0.0.0.0:${TIMETRAVEL_PORT:-8000} --workers 2 --threads 4 --timeout 120"]
+CMD ["sh", "-c", "python manage.py migrate --noinput && exec gunicorn backend.wsgi:application --bind 0.0.0.0:${TIMETRAVEL_PORT:-8000} --workers 1 --threads 4 --timeout 120"]

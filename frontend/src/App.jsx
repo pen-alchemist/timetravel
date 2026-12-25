@@ -52,9 +52,23 @@ function App() {
     return () => { cancelled = true; };
   }, []);
 
+  useEffect(() => {
+    if (!auth?.session_authenticated) return;
+    const timer = setInterval(checkAuth, 15000);
+    window.addEventListener('session-check', checkAuth);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('session-check', checkAuth);
+    };
+  }, [auth?.session_authenticated, checkAuth]);
+
   const handleLogout = async () => {
-    await api.authLogout().catch(() => {});
-    await checkAuth();
+    try {
+      await api.authLogout();
+      await checkAuth();
+    } catch {
+      window.alert('Sign-out failed. Check your connection and try again.');
+    }
   };
 
   if (checking) {
@@ -78,7 +92,9 @@ function App() {
             <Route path="/capture" element={<PacketCapture />} />
             <Route path="/interfaces" element={<InterfacesSockets />} />
             <Route path="/analytics" element={<Analytics />} />
-            <Route path="/settings" element={<ParanoiaSettings auth={auth} onAuthRefresh={checkAuth} />} />
+            <Route path="/settings" element={auth?.session_authenticated
+              ? <ParanoiaSettings auth={auth} onAuthRefresh={checkAuth} />
+              : <LoginGate needsSetup={auth?.needs_setup} onSuccess={checkAuth} />} />
             <Route path="/audit" element={<AuditLog />} />
             <Route path="*" element={<NotFound />} />
           </Routes>

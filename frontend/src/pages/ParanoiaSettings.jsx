@@ -78,7 +78,10 @@ const ParanoiaSettings = ({ auth, onAuthRefresh }) => {
         try {
             const updated = await api.updateSettings(patch);
             setCfg(updated);
-            setNotice('Settings saved and enforced.');
+            setNotice(updated.capture_stopped
+                ? 'Settings saved. Capture stopped to apply adapter changes. Start it again when ready.'
+                : 'Settings saved and enforced.');
+            onAuthRefresh();
         } catch (err) {
             setError(toMessage(err));
         } finally {
@@ -147,7 +150,8 @@ const ParanoiaSettings = ({ auth, onAuthRefresh }) => {
         );
     }
 
-    const paranoia = cfg?.paranoia || { active: 12, total: 12, all_on: true };
+    if (!cfg) return <ErrorPanel title="Settings unavailable" message={error} />;
+    const paranoia = cfg.paranoia;
 
     return (
         <div className="h-full flex flex-col space-y-6 animate-in fade-in slide-in-from-bottom-8 duration-700 ease-out pb-8">

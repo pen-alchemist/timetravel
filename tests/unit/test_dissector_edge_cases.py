@@ -42,7 +42,7 @@ def test_unknown_ethertype_and_protocol_are_preserved():
 def test_ipv4_options_and_all_tcp_flags():
     ip_header = bytearray(build_ipv4('192.0.2.1', '192.0.2.2', 6, b'')[:20])
     ip_header[0] = 0x46
-    ip_header[2:4] = struct.pack('!H', 24 + 20)
+    ip_header[2:4] = struct.pack('!H', 24 + 20 + len(b'body'))
     raw = build_eth() + bytes(ip_header) + b'\x01\x01\x01\x01' + build_tcp(10, 20, 0x3F, b'body')
     packet = dissect_raw_packet(raw, 1.0, 1)
     ip_layer = packet['layers'][2]

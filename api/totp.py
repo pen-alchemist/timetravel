@@ -29,7 +29,7 @@ def verify_totp(secret: str, code: str, window: int = 1, step: int = 30) -> bool
     if not secret or not code:
         return False
     cleaned = code.strip().replace(' ', '')
-    if not cleaned.isdigit() or len(cleaned) != 6:
+    if not cleaned.isascii() or not cleaned.isdigit() or len(cleaned) != 6:
         return False
     now_counter = int(time.time()) // step
     for delta in range(-window, window + 1):

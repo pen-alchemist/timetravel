@@ -325,7 +325,8 @@ def test_password_change_validation_and_reauthentication(authenticated_api_clien
     }, format='json').status_code == 200
 
 
-def test_totp_full_lifecycle_and_validation(authenticated_api_client, admin_credentials):
+def test_totp_full_lifecycle_and_validation(authenticated_api_client, admin_credentials, monkeypatch):
+    monkeypatch.setattr('api.totp.time', SimpleNamespace(time=lambda: 3000))
     enable_without_setup = authenticated_api_client.post('/api/settings/totp/enable/', data={'code': '123456'}, format='json')
     assert enable_without_setup.status_code == 400
 
@@ -335,9 +336,11 @@ def test_totp_full_lifecycle_and_validation(authenticated_api_client, admin_cred
     assert setup.json()['otpauth_uri'].startswith('otpauth://totp/')
     assert AdminAccount.objects.get().totp_enabled is False
 
-    invalid = authenticated_api_client.post('/api/settings/totp/enable/', data={'code': '000000'}, format='json')
+    allowed = {_totp_at(secret, counter) for counter in (99, 100, 101)}
+    wrong = next(f'{n:06}' for n in range(4) if f'{n:06}' not in allowed)
+    invalid = authenticated_api_client.post('/api/settings/totp/enable/', data={'code': wrong}, format='json')
     assert invalid.status_code == 400
-    code = _totp_at(secret, int(time.time()) // 30)
+    code = _totp_at(secret, 100)
     enabled = authenticated_api_client.post('/api/settings/totp/enable/', data={'code': code}, format='json')
     assert enabled.status_code == 200
     assert authenticated_api_client.get('/api/auth/status/').json()['totp_enabled'] is True
@@ -362,3 +365,53 @@ def test_audit_limit_validation_and_order(authenticated_api_client):
     assert invalid.status_code == 200
     assert len(invalid.json()['events']) == 3
     assert [event['message'] for event in capped.json()['events']] == ['event-2', 'event-1']
+
+
+def test_reused_number_has_new_identity(authenticated_api_client, sample_http_frame, sample_dns_frame):
+    client = authenticated_api_client
+    capture_engine._running = True
+    for frame in (sample_http_frame, sample_dns_frame):
+        client.post('/api/capture/clear/')
+        capture_engine._append_packet(frame, 100, redact=True)
+        row = client.get('/api/capture/packets/').json()['packets'][0]
+        detail = client.get('/api/capture/packets/1/').json()
+        assert row['packet_id'] == detail['packet_id']
+        if frame == sample_http_frame:
+            previous = row['packet_id']
+        else:
+            assert row['packet_id'] != previous
+
+
+def test_partial_interface_data_and_refresh(authenticated_api_client):
+    addresses = [SimpleNamespace(family=socket.AF_INET6, address=f'2001:db8::{i}') for i in range(3)]
+    with patch('api.capture.psutil.net_if_addrs', return_value={'test0': addresses}), \
+            patch('api.capture.psutil.net_io_counters', side_effect=[
+                {'test0': SimpleNamespace(bytes_recv=123)}, {'test0': SimpleNamespace(bytes_recv=456)},
+            ]):
+        for rx in (123, 456):
+            result = authenticated_api_client.get('/api/interfaces/')
+            assert result.status_code == 200
+            nic = result.json()['interfaces'][0]
+            assert nic['ipv6'] == [a.address for a in addresses]
+            assert nic['bytes_recv'] == rx
+            assert nic['mtu'] is None and nic['is_up'] is None
+
+
+def test_unavailable_network_counters(authenticated_api_client):
+    with patch('api.views.psutil.net_io_counters', return_value=None):
+        response = authenticated_api_client.get('/api/dashboard/')
+    assert response.status_code == 200
+    assert response.json()['packets_sent'] is None
+
+
+def test_latest_filtered_page_keeps_pagination_contract(authenticated_api_client, sample_http_frame, sample_dns_frame):
+    client = authenticated_api_client
+    capture_engine.clear()
+    capture_engine._running = True
+    for frame in (sample_http_frame, sample_dns_frame, sample_http_frame, sample_http_frame, sample_dns_frame):
+        capture_engine._append_packet(frame, 1, redact=True)
+    url = '/api/capture/packets/?filter=http&limit=2'
+    assert [r['no'] for r in client.get(url).json()['packets']] == [1, 3]
+    latest = client.get(url + '&latest=1').json()
+    assert [r['no'] for r in latest['packets']] == [3, 4]
+    assert (latest['total'], latest['buffered']) == (3, 5)

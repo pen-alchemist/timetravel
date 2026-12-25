@@ -1,4 +1,7 @@
 """Database models for paranoia settings, admin auth, and security audit log."""
+import logging
+
+from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
@@ -40,7 +43,7 @@ class ParanoiaSettings(models.Model):
 
     @classmethod
     def get_solo(cls):
-        obj, _ = cls.objects.get_or_create(pk=1)
+        obj, _ = cls.objects.get_or_create(pk=1, defaults={'management_port': settings.TIMETRAVEL_PORT})
         return obj
 
     def to_dict(self):
@@ -125,7 +128,7 @@ class AuditEvent(models.Model):
 
 
 def log_audit(level: str, category: str, message: str, *, actor: str = 'system', client_ip: str = '', detail: str = ''):
-    """Persist an audit event, failing silently if DB is not migrated yet."""
+    """Signal persistence errors without copying event contents to the application log."""
     try:
         AuditEvent.objects.create(
             level=level[:16],
@@ -136,4 +139,4 @@ def log_audit(level: str, category: str, message: str, *, actor: str = 'system',
             detail=(detail or '')[:2000],
         )
     except Exception:
-        pass
+        logging.getLogger(__name__).error('Could not persist audit event')

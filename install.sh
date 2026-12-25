@@ -52,12 +52,26 @@ if [[ -z "$USE_HTTPS" ]]; then
   fi
 fi
 
-if [[ -z "$ADMIN_PASS" ]]; then
-  ADMIN_PASS=$(tr -dc 'A-Za-z0-9!@#%^&*' </dev/urandom | head -c 20 || true)
-  if [[ ${#ADMIN_PASS} -lt 16 ]]; then
-    ADMIN_PASS="$(openssl rand -base64 18)"
-  fi
+case "$MODE" in
+  docker|host) ;;
+  *) echo "Invalid installation mode"; exit 1 ;;
+esac
+case "${USE_HTTPS,,}" in
+  yes|y|true|1) USE_HTTPS=1 ;;
+  no|n|false|0) USE_HTTPS=0 ;;
+  *) echo "Expected --https yes or no"; exit 1 ;;
+esac
+if [[ ! "$DOMAIN" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ && ! "$DOMAIN" =~ ^\[[0-9A-Fa-f:]+\]$ ]]; then
+  echo "Expected a hostname, IPv4 address, or bracketed IPv6 address"; exit 1
 fi
+if [[ ! "$PORT" =~ ^[1-9][0-9]{0,4}$ ]] || (( PORT > 65535 )); then
+  echo "Invalid port"; exit 1
+fi
+
+initialize_admin() {
+  printf '%s\n' "$ADMIN_PASS" | "$@" python manage.py init_admin \
+    --if-missing --password-stdin --username "$ADMIN_USER" --port "$PORT"
+}
 
 ORIGIN_SCHEME="http"
 if [[ "$USE_HTTPS" == "1" ]]; then
@@ -77,13 +91,10 @@ EOF
 if [[ "$MODE" == "docker" ]]; then
   command -v docker >/dev/null 2>&1 || { echo "Docker is required for docker mode."; exit 1; }
   echo "[*] Building and starting timetravel container..."
-  docker compose up -d --build
-  echo "[*] Waiting for container database initialization..."
-  sleep 4
-  docker compose exec -T timetravel python manage.py init_admin \
-    --username "$ADMIN_USER" \
-    --password "$ADMIN_PASS" \
-    --port "$PORT"
+  docker compose build timetravel
+  docker compose run --rm -T timetravel python manage.py migrate --noinput
+  initialize_admin docker compose run --rm -T timetravel
+  docker compose up -d
 elif [[ "$MODE" == "host" ]]; then
   echo "[*] Installing host dependencies..."
   if command -v apt-get >/dev/null 2>&1; then
@@ -96,14 +107,15 @@ elif [[ "$MODE" == "host" ]]; then
   .venv/bin/pip install -r requirements.txt
 
   echo "[*] Building frontend bundle..."
-  (cd frontend && npm ci && npm run build)
+  (cd frontend && npm ci --no-audit && npm run build)
 
   echo "[*] Running migrations & initializing paranoia admin..."
-  set -a; source .env; set +a
-  .venv/bin/python manage.py makemigrations api --noinput
+  while IFS= read -r setting; do
+    export "$setting"
+  done < .env
   .venv/bin/python manage.py migrate --noinput
   .venv/bin/python manage.py collectstatic --noinput
-  .venv/bin/python manage.py init_admin --username "$ADMIN_USER" --password "$ADMIN_PASS" --port "$PORT"
+  PATH="$PWD/.venv/bin:$PATH" initialize_admin
 
   if command -v tcpdump >/dev/null 2>&1 && command -v setcap >/dev/null 2>&1; then
     sudo setcap cap_net_raw,cap_net_admin=eip "$(command -v tcpdump)" || true
@@ -121,7 +133,7 @@ After=network.target
 Type=simple
 WorkingDirectory=${WORKDIR}
 EnvironmentFile=${WORKDIR}/.env
-ExecStart=${WORKDIR}/.venv/bin/gunicorn backend.wsgi:application --bind 0.0.0.0:${PORT} --workers 2 --threads 4 --timeout 120
+ExecStart=${WORKDIR}/.venv/bin/gunicorn backend.wsgi:application --bind 0.0.0.0:${PORT} --workers 1 --threads 4 --timeout 120
 Restart=always
 AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
 
@@ -129,7 +141,8 @@ AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
 WantedBy=multi-user.target
 UNIT
   sudo systemctl daemon-reload
-  sudo systemctl enable --now timetravel
+  sudo systemctl enable timetravel
+  sudo systemctl restart timetravel
 else
   echo "Unknown mode: $MODE (use docker or host)"
   exit 1
@@ -140,6 +153,5 @@ echo "============================================================"
 echo "  timetravel is live!"
 echo "  URL:      ${ORIGIN_SCHEME}://${DOMAIN}:${PORT}"
 echo "  Username: ${ADMIN_USER}"
-echo "  Password: ${ADMIN_PASS}"
-echo "  Paranoia: ALL 12 security controls are ON by default."
+echo "  Existing credentials and Paranoia preferences are preserved on reinstall."
 echo "============================================================"

@@ -24,12 +24,12 @@ def test_display_filter_boolean_aliases(expr):
 
 @pytest.mark.parametrize('field,expected', [
     ('ip.src', '192.0.2.1'),
-    ('ipv6.src', '192.0.2.1'),
+    ('ipv6.src', None),
     ('ip.dst', '198.51.100.2'),
     ('tcp.srcport', 1234),
-    ('udp.srcport', 1234),
+    ('udp.srcport', None),
     ('tcp.dstport', 443),
-    ('udp.port', [1234, 443]),
+    ('udp.port', None),
     ('frame.len', 60),
     ('frame.number', 1),
     ('tcp.flags.syn', 1),
@@ -43,7 +43,8 @@ def test_extract_field_aliases(field, expected):
         'no': 1, 'length': 60, 'src': '192.0.2.1', 'dst': '198.51.100.2',
         'src_port': 1234, 'dst_port': 443, 'flags': ['SYN'],
         'info': 'request', 'payload_preview': 'body',
-        'layers': [{'name': 'DNS', 'fields': {'qname': 'example.com'}}],
+        'layers': [{'name': 'Internet Protocol Version 4'}, {'name': 'Transmission Control Protocol'},
+                   {'name': 'DNS', 'fields': {'qname': 'example.com'}}],
     }
     assert _extract_field(packet, field) == expected
 

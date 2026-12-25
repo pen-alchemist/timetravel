@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 import allure
 import pytest
 from django.core.management import call_command
+from rest_framework.exceptions import AuthenticationFailed
 
 from api.authentication import ParanoiaAuthPermission
 from api.models import AdminAccount
@@ -107,7 +108,7 @@ def test_permission_idle_lock_and_auth_toggle(rf, paranoia_defaults):
     data = {'admin_authenticated': True, 'admin_username': 'admin', 'last_activity': time.time() - 3600}
     req.session.get = data.get
 
-    with pytest.raises(Exception):
+    with pytest.raises(AuthenticationFailed, match='inactivity'):
         perm.has_permission(req, None)
 
     paranoia_defaults.enforce_auth = False

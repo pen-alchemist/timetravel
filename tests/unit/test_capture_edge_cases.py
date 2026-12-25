@@ -39,7 +39,8 @@ def test_start_without_management_exclusion(fresh_capture_engine, paranoia_defau
     paranoia_defaults.exclude_management_traffic = False
     paranoia_defaults.strict_bpf_validation = False
     paranoia_defaults.save()
-    with patch('api.capture.list_interfaces', return_value=[{'name': 'test0'}]), patch('api.capture.threading.Thread'):
+    with patch('api.capture.list_interfaces', return_value=[{'name': 'test0'}]), \
+            patch('api.capture.shutil.which', return_value='/usr/bin/tcpdump'), patch('api.capture.threading.Thread'):
         fresh_capture_engine.start('test0', 'custom-expression')
     assert fresh_capture_engine.status()['effective_bpf'] == 'custom-expression'
 
@@ -130,7 +131,7 @@ def test_stop_waits_for_worker_thread(fresh_capture_engine):
 def test_stop_kills_unresponsive_process(fresh_capture_engine):
     engine = _running_engine(fresh_capture_engine)
     process = MagicMock()
-    process.wait.side_effect = TimeoutExpired = TimeoutError('timeout')
+    process.wait.side_effect = TimeoutError('timeout')
     engine._proc = process
     with patch('api.capture.log_audit'):
         engine.stop()
@@ -215,16 +216,13 @@ def test_fallback_telemetry_skips_management_and_ipv6(fresh_capture_engine, para
     )
     engine = _running_engine(fresh_capture_engine)
 
-    original_append = engine._append_packet
-
-    def append_and_stop(*args, **kwargs):
-        original_append(*args, **kwargs)
-        engine._running = False
+    def finish_poll(_timeout):
         engine._stop_event.set()
 
     with patch('api.capture.psutil.net_connections', return_value=[management, ipv6, tcp]), \
-            patch.object(engine, '_append_packet', side_effect=append_and_stop) as append:
+            patch.object(engine._stop_event, 'wait', side_effect=finish_poll):
         engine._run_fallback_telemetry(paranoia_defaults, time.time() + 2)
-    append.assert_called_once()
-    raw = append.call_args.args[0]
-    assert len(raw) > 14
+    packets = engine.get_all_packets()
+    assert len(packets) == 1
+    assert (packets[0]['src_port'], packets[0]['dst_port']) == (12345, 80)
+    assert packets[0]['protocol'] == 'HTTP' and packets[0]['redacted']

@@ -64,6 +64,15 @@ Every security control in **Paranoia Settings (`/settings`)** is **enabled by de
 | `disable_promiscuous_mode` | **ON** | Captures host-addressed traffic without putting NICs in promiscuous mode |
 | `mask_process_names` | **ON** | Hides local PIDs and process names in the Sockets view |
 
+### Capture and session behavior
+
+- Keep one application worker per inspector. Threads share the RAM ring. Separate worker processes have separate rings. Starting the same active capture twice leaves the worker running.
+- The web inspector shows the latest 250 matches. API clients can request this behavior with `latest=1`. Existing offset pagination still starts at the oldest match. Use `packet_id` for identity because Clear resets frame numbering.
+- Enabling redaction also masks retained frames. Switching it off cannot recover masked bytes. Enabling console exclusion removes matching frames. Changes to console port, exclusion, promiscuity, strict BPF policy or maximum duration stop an active capture. Start it again to apply the new adapter options.
+- Without tcpdump, capture supports an empty filter or one of `tcp`, `udp`, `ip`, `ip6`, `icmp`, `icmp6` and `arp`. More complex filters require tcpdump. The degraded fallback synthesizes IPv4 telemetry. Classic PCAP export requires a single link type in the ring.
+- The memory-only preference is persisted. This version always keeps the ring in RAM. Download permission is a separate control. Treat exports as sensitive because pattern matching cannot guarantee removal of every credential, particularly with incomplete or out-of-order captures.
+- Automatic browser refreshes do not count as activity. The server checks inactivity and binding on protected requests and session status. Disabling authentication for telemetry still requires administrative authorization to edit settings or manage credentials.
+
 ## Quick Start (Server Deployment)
 
 Run the customized installer on your server and select **Docker** or **Host** mode:
@@ -90,6 +99,8 @@ Windows (development / host):
 ```
 
 Open `http(s)://<your-domain-or-ip>:8000` in your browser and sign in with the generated credentials (or complete the first-run web setup).
+
+Run the installer from a private terminal. A generated password is shown once on account creation. Reinstalling with the same username preserves that account's credentials. The Bash installer writes .env from its options. HTTPS mode expects a TLS endpoint. Docker builds use BuildKit for temporary build-time storage.
 
 ## Testing Pyramid & Coverage
 
@@ -134,6 +145,8 @@ RUN_DEPENDENCY_AUDIT=1 pytest -m security_tools --no-cov
 # PowerShell
 $env:RUN_DEPENDENCY_AUDIT='1'; pytest -m security_tools --no-cov
 ```
+
+For Selenium, build the SPA before starting pytest. Set `TIMETRAVEL_CHROME` to an alternate local Chrome executable if needed. The isolated test fixtures supply synthetic network counters, sockets and capture inputs. See [QA and verification report](QA_REPORT.md) for results, reruns and platform limits.
 
 Frontend lint & production build:
 

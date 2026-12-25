@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     Activity, ChevronDown, ChevronRight, Download, Filter, Pause, Play,
     Shield, Square, Trash2, Waves, X,
@@ -97,7 +97,9 @@ const PacketCapture = () => {
     const [status, setStatus] = useState(null);
     const [packets, setPackets] = useState([]);
     const [totalMatched, setTotalMatched] = useState(0);
-    const [selectedNo, setSelectedNo] = useState(null);
+    const refreshVersion = useRef(0);
+    const filterVersion = useRef(0);
+    const selection = useRef(null);
     const [packetDetail, setPacketDetail] = useState(null);
     const [detailLoading, setDetailLoading] = useState(false);
 
@@ -115,50 +117,53 @@ const PacketCapture = () => {
         }).catch((err) => setError(toMessage(err)));
     }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+    const resetSelection = useCallback(() => {
+        selection.current = null;
+        setPacketDetail(null);
+        setStreamModal(null);
+        setDetailLoading(false);
+    }, []);
+
     const fetchStatusAndPackets = useCallback(async () => {
+        const version = ++refreshVersion.current;
         try {
             const [st, pk] = await Promise.all([
                 api.captureStatus(),
-                api.capturePackets(appliedFilter, 0, 250),
+                api.capturePackets(appliedFilter, 250),
             ]);
+            if (version !== refreshVersion.current) return;
+            if (selection.current && !pk.packets.some(p => p.packet_id === selection.current.packet_id)) {
+                resetSelection();
+            }
             setStatus(st);
-            setPackets(pk.packets || []);
-            setTotalMatched(pk.total || 0);
+            setPackets(pk.packets);
+            setTotalMatched(pk.total);
         } catch (err) {
-            setError(toMessage(err));
+            if (version === refreshVersion.current) setError(toMessage(err));
         }
-    }, [appliedFilter]);
+    }, [appliedFilter, resetSelection]);
 
     const isRunning = Boolean(status?.running);
     const isPaused = Boolean(status?.paused);
 
     useEffect(() => {
         let cancelled = false;
-        (async () => {
-            try {
-                const [st, pk] = await Promise.all([
-                    api.captureStatus(),
-                    api.capturePackets(appliedFilter, 0, 250),
-                ]);
-                if (cancelled) return;
-                setStatus(st);
-                setPackets(pk.packets || []);
-                setTotalMatched(pk.total || 0);
-            } catch (err) {
-                if (!cancelled) setError(toMessage(err));
-            }
-        })();
-        const intervalMs = isRunning && !isPaused ? 1500 : 5000;
-        const timer = setInterval(() => {
-            if (!document.hidden) fetchStatusAndPackets();
-        }, intervalMs);
+        const invalidate = () => { refreshVersion.current++; };
+        let timer;
+        const poll = async () => {
+            if (!document.hidden) await fetchStatusAndPackets();
+            if (!cancelled) timer = setTimeout(poll, isRunning && !isPaused ? 1500 : 5000);
+        };
+        poll();
         return () => {
             cancelled = true;
-            clearInterval(timer);
+            invalidate();
+            clearTimeout(timer);
         };
-    }, [appliedFilter, fetchStatusAndPackets, isRunning, isPaused]);
+    }, [fetchStatusAndPackets, isRunning, isPaused]);
 
     const handleDisplayInputChange = async (val) => {
+        const version = ++filterVersion.current;
         setDisplayInput(val);
         if (!val.trim()) {
             setFilterValid(true);
@@ -166,10 +171,14 @@ const PacketCapture = () => {
             return;
         }
         try {
+            setFilterValid(false);
             const res = await api.validateDisplayFilter(val);
+            if (version !== filterVersion.current) return;
             setFilterValid(res.valid);
             setFilterError(res.error || '');
-        } catch {
+        } catch (err) {
+            if (version !== filterVersion.current) return;
+            setFilterError(toMessage(err));
             setFilterValid(false);
         }
     };
@@ -181,6 +190,7 @@ const PacketCapture = () => {
     };
 
     const selectQuickFilter = (expr) => {
+        filterVersion.current++;
         setDisplayInput(expr);
         setFilterValid(true);
         setFilterError('');
@@ -188,6 +198,7 @@ const PacketCapture = () => {
     };
 
     const handleStart = async () => {
+        refreshVersion.current++;
         setActionBusy(true);
         setError('');
         try {
@@ -202,6 +213,7 @@ const PacketCapture = () => {
     };
 
     const handleStop = async () => {
+        refreshVersion.current++;
         setActionBusy(true);
         try {
             setStatus(await api.captureStop());
@@ -213,6 +225,7 @@ const PacketCapture = () => {
     };
 
     const handlePauseToggle = async () => {
+        refreshVersion.current++;
         setActionBusy(true);
         try {
             setStatus(await api.capturePause(!status?.paused));
@@ -224,12 +237,14 @@ const PacketCapture = () => {
     };
 
     const handleClear = async () => {
+        refreshVersion.current++;
         setActionBusy(true);
         try {
             setStatus(await api.captureClear());
             setPackets([]);
-            setSelectedNo(null);
-            setPacketDetail(null);
+            refreshVersion.current++;
+            setTotalMatched(0);
+            resetSelection();
         } catch (err) {
             setError(toMessage(err));
         } finally {
@@ -237,25 +252,32 @@ const PacketCapture = () => {
         }
     };
 
-    const handleSelectPacket = async (no) => {
-        setSelectedNo(no);
+    const handleSelectPacket = async (row) => {
+        resetSelection();
+        selection.current = row;
         setDetailLoading(true);
         try {
-            setPacketDetail(await api.capturePacketDetail(no));
+            const detail = await api.capturePacketDetail(row.no);
+            if (selection.current !== row) return;
+            if (detail.packet_id === row.packet_id) setPacketDetail(detail);
+            else resetSelection();
         } catch (err) {
-            setError(toMessage(err));
+            if (selection.current === row) {
+                resetSelection();
+                setError(toMessage(err));
+            }
         } finally {
-            setDetailLoading(false);
+            if (selection.current === row) setDetailLoading(false);
         }
     };
 
     const handleFollowStream = async (streamId) => {
-        if (!streamId) return;
+        const row = selection.current;
         try {
             const data = await api.followStream(streamId);
-            setStreamModal(data);
+            if (selection.current === row) setStreamModal(data);
         } catch (err) {
-            setError(toMessage(err));
+            if (selection.current === row) setError(toMessage(err));
         }
     };
 
@@ -425,15 +447,16 @@ const PacketCapture = () => {
                                 </tr>
                             ) : (
                                 packets.map((p) => {
-                                    const selected = selectedNo === p.no;
+                                    const selected = packetDetail?.packet_id === p.packet_id;
                                     const hasRst = (p.flags || []).includes('RST');
                                     const badge = hasRst
                                         ? 'bg-danger-500/15 text-danger-400 border-danger-500/30'
                                         : PROTO_COLORS[p.protocol] || 'bg-slate-500/10 text-slate-300 border-slate-500/20';
                                     return (
                                         <tr
-                                            key={p.no}
-                                            onClick={() => handleSelectPacket(p.no)}
+                                            key={p.packet_id}
+                                            aria-selected={selected}
+                                            onClick={() => handleSelectPacket(p)}
                                             className={`cursor-pointer transition-colors ${selected
                                                 ? 'bg-primary-500/20 text-white'
                                                 : 'hover:bg-white/[0.04] text-slate-300'
@@ -480,7 +503,7 @@ const PacketCapture = () => {
                             </button>
                         )}
                     </div>
-                    <div className="flex-1 overflow-y-auto">
+                    <div aria-label="Protocol tree" className="flex-1 overflow-y-auto">
                         {!packetDetail ? (
                             <p className="text-xs text-slate-500 p-6 text-center">Select a packet above to inspect its protocol layers.</p>
                         ) : (
@@ -501,7 +524,7 @@ const PacketCapture = () => {
                             <span className="text-[10px] font-bold text-accent-400">Payloads Redacted</span>
                         )}
                     </div>
-                    <div className="flex-1 overflow-auto p-3 font-mono text-xs leading-relaxed">
+                    <div aria-label="Packet bytes" className="flex-1 overflow-auto p-3 font-mono text-xs leading-relaxed">
                         {!packetDetail ? (
                             <p className="text-xs text-slate-500 p-4 text-center font-sans">Raw frame bytes appear here.</p>
                         ) : (

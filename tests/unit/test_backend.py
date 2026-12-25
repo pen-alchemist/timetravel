@@ -1,5 +1,4 @@
 import json
-from unittest.mock import MagicMock, patch
 
 import pytest
 from django.conf import settings
@@ -55,12 +54,15 @@ def test_api_exception_handler_normalizes_drf_errors():
     assert response.data == {'status': 'error', 'error': 'Request failed.'}
 
 
-def test_api_exception_handler_hides_unexpected_exception_details():
-    with patch('api.views.logger.exception') as log_exception:
-        response = api_exception_handler(RuntimeError('sensitive internals'), {})
+def test_api_exception_handler_hides_unexpected_exception_details(caplog):
+    try:
+        raise RuntimeError('sensitive internals')
+    except RuntimeError as exc:
+        response = api_exception_handler(exc, {})
     assert response.status_code == 500
     assert response.data == {'status': 'error', 'error': 'Internal server error.'}
-    log_exception.assert_called_once_with('Unhandled API error')
+    assert 'Unhandled API error' in caplog.text
+    assert 'sensitive internals' not in caplog.text
 
 
 def test_paranoia_summary_counts_only_the_twelve_public_controls(paranoia_defaults):

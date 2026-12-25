@@ -132,7 +132,7 @@ const Dashboard = () => {
                     status={stats.listening_ports != null ? `${stats.listening_ports} listening` : 'Restricted'}
                     icon={Network}
                     tone="primary"
-                    footnote={`${stats.net_recv_mb ?? 0} MB in / ${stats.net_sent_mb ?? 0} MB out`}
+                    footnote={`${stats.net_recv_mb ?? '—'} MB in / ${stats.net_sent_mb ?? '—'} MB out`}
                 />
                 <MetricCard
                     title="Paranoia Shield"

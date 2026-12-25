@@ -32,10 +32,6 @@ class ParanoiaAuthPermission(BasePermission):
     def has_permission(self, request, view):
         cfg = ParanoiaSettings.get_solo()
 
-        # If admin explicitly turned off auth in Paranoia Settings, allow.
-        if not cfg.enforce_auth:
-            return True
-
         # Optional CLI automation token (disabled by default)
         if getattr(settings, 'ALLOW_CLI_TOKEN', False):
             token = (request.headers.get('X-API-Token') or '').strip()
@@ -43,30 +39,27 @@ class ParanoiaAuthPermission(BasePermission):
             if token and expected and hmac.compare_digest(token, expected):
                 return True
 
+        if not cfg.enforce_auth and not getattr(view, 'requires_admin', False):
+            return True
+        return self.valid_session(request, cfg)
+
+    @staticmethod
+    def valid_session(request, cfg, *, refresh=True):
         sess = request.session
         if not sess.get('admin_authenticated'):
-            self.message = 'Authentication required.'
             return False
 
-        # Idle auto-lock check
-        if cfg.idle_auto_lock:
-            now = time.time()
-            last = float(sess.get('last_activity', 0))
-            timeout_sec = max(1, cfg.idle_timeout_minutes) * 60
-            if last and (now - last) > timeout_sec:
-                username = sess.get('admin_username', 'admin')
-                sess.flush()
-                log_audit(
-                    'warning',
-                    'auth',
-                    'Session auto-locked due to inactivity',
-                    actor=username,
-                    client_ip=getattr(request, 'paranoia_client_ip', ''),
-                )
-                raise AuthenticationFailed('Session locked due to inactivity. Please sign in again.')
-            refresh_interval = min(5.0, timeout_sec / 2.0)
-            if not last or (now - last) >= refresh_interval:
-                sess['last_activity'] = now
+        now = time.time()
+        last = float(sess.get('last_activity', 0))
+        timeout_sec = max(1, cfg.idle_timeout_minutes) * 60
+        if cfg.idle_auto_lock and (not last or now - last >= timeout_sec):
+            username = sess.get('admin_username', 'admin')
+            sess.flush()
+            log_audit(
+                'warning', 'auth', 'Session auto-locked due to inactivity',
+                actor=username, client_ip=getattr(request, 'paranoia_client_ip', ''),
+            )
+            raise AuthenticationFailed('Session locked due to inactivity. Please sign in again.')
 
         # Session IP-prefix & User-Agent binding
         if cfg.session_ip_ua_binding:
@@ -94,4 +87,6 @@ class ParanoiaAuthPermission(BasePermission):
             sess.flush()
             return False
 
+        if refresh and request.headers.get('X-Passive-Poll') != '1' and now - last >= 5:
+            sess['last_activity'] = now
         return True

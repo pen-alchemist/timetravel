@@ -4,7 +4,7 @@ import { useApiResource } from '../hooks/useApiResource';
 import { DegradedNotice, ErrorPanel, PageHeader } from '../components/Feedback';
 
 const formatBytes = (b) => {
-    if (!Number.isFinite(b)) return '0 B';
+    if (!Number.isFinite(b)) return '—';
     if (b < 1024) return `${b} B`;
     if (b < 1024 ** 2) return `${(b / 1024).toFixed(1)} KB`;
     if (b < 1024 ** 3) return `${(b / 1024 ** 2).toFixed(1)} MB`;
@@ -46,12 +46,13 @@ const InterfacesSockets = () => {
                                 ? 'bg-accent-500/10 text-accent-400 border-accent-500/20'
                                 : 'bg-slate-500/10 text-slate-400 border-slate-500/20'
                                 }`}>
-                                {nic.is_up ? 'UP' : 'DOWN'}
+                                {nic.is_up == null ? 'Unknown' : nic.is_up ? 'UP' : 'DOWN'}
                             </span>
                         </div>
                         <div className="text-xs font-mono text-slate-400 space-y-1">
                             <p>IPv4: <span className="text-slate-200">{nic.ipv4?.join(', ') || '—'}</span></p>
-                            <p>MAC: <span className="text-slate-300">{nic.mac || '—'}</span> · MTU {nic.mtu}</p>
+                            <p className="break-all">IPv6: <span className="text-slate-200">{nic.ipv6?.join(', ') || '—'}</span></p>
+                            <p>MAC: <span className="text-slate-300">{nic.mac || '—'}</span> · MTU {nic.mtu ?? '—'}</p>
                         </div>
                         <div className="pt-2 border-t border-white/5 flex justify-between text-xs font-mono tabular-nums">
                             <span className="text-accent-400">RX {formatBytes(nic.bytes_recv)}</span>

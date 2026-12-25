@@ -40,8 +40,15 @@ def test_setup_capture_and_paranoia_settings_ui(live_server, headless_browser, a
     with allure.step('Navigate to Paranoia Settings and verify 12+ switches'):
         headless_browser.find_element(By.LINK_TEXT, 'Paranoia Settings').click()
         wait.until(EC.text_to_be_present_in_element((By.TAG_NAME, 'h1'), 'Paranoia Settings'))
-        switches = headless_browser.find_elements(By.CSS_SELECTOR, 'button[role="switch"]')
-        assert len(switches) >= 12
+        switches = wait.until(EC.presence_of_all_elements_located((By.CSS_SELECTOR, 'button[role="switch"]')))
+        assert len(switches) == 13
+        assert [s.get_attribute('aria-checked') for s in switches] == ['true'] * 12 + ['false']
+        switches[11].click()
+        wait.until(EC.text_to_be_present_in_element((By.TAG_NAME, 'body'), '11 / 12'))
+        headless_browser.refresh()
+        wait.until(EC.text_to_be_present_in_element((By.TAG_NAME, 'body'), '11 / 12'))
+        saved = headless_browser.find_elements(By.CSS_SELECTOR, 'button[role="switch"]')
+        assert [s.get_attribute('aria-checked') for s in saved] == ['true'] * 11 + ['false', 'false']
 
     with allure.step('Lock session and verify login gate returns'):
         headless_browser.find_element(By.XPATH, "//button[contains(., 'Lock')]").click()

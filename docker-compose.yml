@@ -8,6 +8,9 @@ services:
     cap_add:
       - NET_RAW
       - NET_ADMIN
+    environment:
+      TIMETRAVEL_PORT: "${TIMETRAVEL_PORT:-8000}"
+      DJANGO_ALLOWED_HOSTS: "${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}"
     env_file:
       - .env
     volumes:

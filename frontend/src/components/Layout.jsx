@@ -180,6 +180,13 @@ const Layout = ({ children, auth, onLogout }) => {
                     </div>
                 </header>
 
+                <nav aria-label="Mobile navigation" className="flex flex-wrap gap-3 mb-3 md:hidden text-xs shrink-0">
+                    {NAV_SECTIONS.flatMap(section => section.items).map(({ to, label }) => (
+                        <NavLink key={to} to={to} className={({ isActive }) => isActive ? 'text-primary-300' : 'text-slate-300'}>
+                            {label}
+                        </NavLink>
+                    ))}
+                </nav>
                 <div className="flex-1 overflow-y-auto overflow-x-hidden pr-2 pb-4">
                     {children}
                 </div>

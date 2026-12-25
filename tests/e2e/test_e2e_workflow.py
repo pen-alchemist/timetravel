@@ -68,7 +68,7 @@ def test_complete_admin_security_and_capture_journey(api_session, admin_credenti
 
             capture_engine._append_packet(sample_http_frame, time.time(), redact=True)
             pkts = api_session.get(f'{base}/api/capture/packets/', params={'filter': 'http'}).json()
-            assert pkts['total'] >= 1
+            assert pkts['total'] == 1
             pkt_no = pkts['packets'][0]['no']
 
             detail = api_session.get(f'{base}/api/capture/packets/{pkt_no}/').json()
@@ -76,7 +76,10 @@ def test_complete_admin_security_and_capture_journey(api_session, admin_credenti
             assert 'secretval' not in detail['payload_preview']
 
             stream = api_session.get(f'{base}/api/capture/stream/', params={'stream_id': detail['stream_id']}).json()
-            assert len(stream['segments']) >= 1
+            assert len(stream['segments']) == 1
+            segment = stream['segments'][0]
+            assert segment['no'] == pkt_no and segment['redacted']
+            assert 'srv.local' in segment['text'] and 'secretval' not in segment['text']
 
             with allure.step('Verify PCAP export blocked in Paranoia Mode, then allow via settings'):
                 blocked = api_session.get(f'{base}/api/capture/export/')

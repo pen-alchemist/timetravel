@@ -113,7 +113,7 @@ def test_django_deploy_checks_pass_in_https_production_mode(tmp_path):
         'TIMETRAVEL_DATA_DIR': str(tmp_path),
     })
     result = subprocess.run(
-        [sys.executable, 'manage.py', 'check', '--deploy'],
+        [sys.executable, 'manage.py', 'check', '--deploy', '--fail-level', 'WARNING'],
         cwd=ROOT, env=env, capture_output=True, text=True, timeout=30, shell=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr

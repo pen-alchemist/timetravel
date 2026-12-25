@@ -15,8 +15,10 @@ from api.dissector import build_pcap_bytes, dissect_raw_packet
 def test_list_interfaces():
     ifaces = list_interfaces()
     assert isinstance(ifaces, list)
-    assert len(ifaces) > 0
-    assert 'name' in ifaces[0]
+    assert [i['name'] for i in ifaces] == ['test0']
+    assert (ifaces[0]['bytes_recv'], ifaces[0]['bytes_sent']) == (2048, 1024)
+    with patch('api.capture.psutil.net_if_addrs', return_value={}):
+        assert list_interfaces() == []
 
 
 @allure.epic('Packet Engine')
@@ -34,7 +36,6 @@ def test_engine_lifecycle_packets_stream_and_analytics(fresh_capture_engine, par
 
     with patch('api.capture.shutil.which', return_value=None):
         fresh_capture_engine.start(iface, 'tcp')
-        time.sleep(0.25)
         st = fresh_capture_engine.status()
         assert st['running'] is True
         assert 'not port 8000' in st['effective_bpf']
@@ -44,11 +45,13 @@ def test_engine_lifecycle_packets_stream_and_analytics(fresh_capture_engine, par
         assert fresh_capture_engine.status()['paused'] is True
 
         res = fresh_capture_engine.query_packets('http', 0, 50)
-        assert res['total'] >= 1
+        assert res['total'] == 1
         pkt_no = res['packets'][0]['no']
         detail = fresh_capture_engine.get_packet(pkt_no)
         assert detail is not None
-        assert len(fresh_capture_engine.follow_stream(detail['stream_id'])) >= 1
+        stream = fresh_capture_engine.follow_stream(detail['stream_id'])
+        assert len(stream) == 1
+        assert stream[0]['redacted'] and 'srv.local' in stream[0]['text']
         assert fresh_capture_engine.analytics()['total_packets'] >= 1
 
         fresh_capture_engine.clear()
